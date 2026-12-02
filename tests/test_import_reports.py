@@ -161,6 +161,25 @@ class Importer(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "node is not installed")
+class NewLayout(unittest.TestCase):
+    """The Strata repository moved its reports from bench/results to docs/bench-results (layout move of 2026-11-17)."""
+
+    def test_the_reports_are_read_from_docs_bench_results_and_the_link_says_where(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        make_source(tmp)
+        (tmp / "docs").joinpath("bench-results").parent.mkdir(exist_ok=True)
+        shutil.move(str(tmp / "bench" / "results"), str(tmp / "docs" / "bench-results"))
+        guide = tmp / "docs" / "COMMUNITY_BENCHMARKS.md"
+        guide.write_text(guide.read_text().replace("../bench/results/", "bench-results/"))
+        data = imp.build(tmp)
+        by = {e["id"]: e for e in data["reports"]}
+        self.assertEqual(data["count"], 3)
+        self.assertIn("Xeon", by["2026-10-08-community-titan"]["headline"])          # the curated index was matched through the new link form
+        self.assertIn("/docs/bench-results/2026-10-08-community-titan", by["2026-10-08-community-titan"]["source"]["url"])
+        self.assertEqual(imp.main(["--source", str(tmp), "--out", str(tmp / "c.json")]), 0)
+
+
 class Page(unittest.TestCase):
     def render(self, data, query=""):
         js = "const C = require('./docs/community.js'); console.log(JSON.stringify(C.render(%s, %s)));" % (json.dumps(data), json.dumps(query))
