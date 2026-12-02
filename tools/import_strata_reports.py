@@ -8,7 +8,7 @@ does not state stays null.
 
     python3 tools/import_strata_reports.py --source /path/to/Strata-checkout [--out docs/community.json]
 
-The checkout needs bench/results/ and docs/COMMUNITY_BENCHMARKS.md. Only the folders whose name contains "community" are read.
+The checkout needs docs/bench-results/ (bench/results/ before the Strata 0.2.16 layout move) and docs/COMMUNITY_BENCHMARKS.md. Only the folders whose name contains "community" are read.
 """
 import argparse
 import hashlib
@@ -38,6 +38,15 @@ def number(cell):
         return None
 
 
+# The Strata repository kept its reports in bench/results until the layout move of 2026-11-17 and keeps them in docs/bench-results since.
+RESULT_DIRS = ("docs/bench-results", "bench/results")
+
+
+def results_dir(source: Path):
+    """The folder of the reports inside a Strata checkout, as a path relative to it, or None."""
+    return next((d for d in RESULT_DIRS if (source / d).is_dir()), None)
+
+
 def clean(text, limit=300):
     text = re.sub(r"\s+", " ", re.sub(r"[`*]", "", text or "")).strip()
     return text[:limit] if text else None
@@ -46,7 +55,7 @@ def clean(text, limit=300):
 def index_entries(guide: str):
     """The curated list in docs/COMMUNITY_BENCHMARKS.md: folder -> (date, headline, summary)."""
     out = {}
-    for m in re.finditer(r"^- \[(\d{4}-\d{2}-\d{2}): (.+?)\]\(\.\./bench/results/([^/)]+)/README\.md\):?\s*\n((?:[ \t]+.+\n?)*)", guide, re.M):
+    for m in re.finditer(r"^- \[(\d{4}-\d{2}-\d{2}): (.+?)\]\((?:\.\./bench/results/|bench-results/)([^/)]+)/README\.md\):?\s*\n((?:[ \t]+.+\n?)*)", guide, re.M):
         out[m.group(3)] = {"date": m.group(1), "headline": clean(m.group(2), 200), "summary": clean(m.group(4), 400)}
     return out
 
@@ -163,7 +172,7 @@ def strata_version(*texts):
     return None
 
 
-def entry(folder: Path, idx: dict, commit: str):
+def entry(folder: Path, idx: dict, commit: str, rel: str = "bench/results"):
     name = folder.name
     text = (folder / "README.md").read_text(encoding="utf-8", errors="replace") if (folder / "README.md").exists() else ""
     info = idx.get(name, {})
@@ -193,7 +202,7 @@ def entry(folder: Path, idx: dict, commit: str):
         "decode_tps": four["decode_tps"] if four else None,
         "humaneval": humaneval(text),
         "rows": rows,
-        "source": {"url": f"{REPO}/tree/{commit}/bench/results/{name}", "readme_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None},
+        "source": {"url": f"{REPO}/tree/{commit}/{rel}/{name}", "readme_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None},
     }
 
 
@@ -211,8 +220,9 @@ def build(source: Path):
     commit = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or None
     guide_path = source / "docs" / "COMMUNITY_BENCHMARKS.md"
     idx = index_entries(guide_path.read_text(encoding="utf-8", errors="replace")) if guide_path.exists() else {}
-    folders = sorted(p for p in (source / "bench" / "results").iterdir() if p.is_dir() and "community" in p.name)
-    entries = [entry(f, idx, commit or "main") for f in folders]
+    rel = results_dir(source)
+    folders = sorted(p for p in (source / rel).iterdir() if p.is_dir() and "community" in p.name)
+    entries = [entry(f, idx, commit or "main", rel) for f in folders]
     for e in entries:
         e["full"] = is_full(e)
     entries.sort(key=lambda e: (e["date"] or "", e["id"]), reverse=True)
@@ -224,13 +234,13 @@ def build(source: Path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--source", required=True, help="a checkout of the Strata repository (bench/results and docs/COMMUNITY_BENCHMARKS.md)")
+    ap.add_argument("--source", required=True, help="a checkout of the Strata repository (docs/bench-results or bench/results, and docs/COMMUNITY_BENCHMARKS.md)")
     ap.add_argument("--min-ratio", type=float, default=0.0, help="refuse to overwrite --out when the new catalogue has fewer than this fraction of the reports the old one had (a changed layout upstream); exit code 3")
     ap.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "docs" / "community.json"))
     a = ap.parse_args(argv)
     src = Path(a.source)
-    if not (src / "bench" / "results").is_dir():
-        print(f"{src}: no bench/results folder", file=sys.stderr)
+    if results_dir(src) is None:
+        print(f"{src}: no docs/bench-results or bench/results folder", file=sys.stderr)
         return 2
     data = build(src)
     out = Path(a.out)
